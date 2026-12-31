@@ -137,6 +137,40 @@ test('Ctrl+V pastes a clipboard image, and the upscale matches the reference', a
 		const result = await compareResult(page, 'input-2x.png');
 		assert.deepEqual([result.width, result.height], [300, 260]);
 		assert.ok(result.maxDiff <= TOLERANCE, `largest channel difference is ${result.maxDiff}`);
+
+		// GPU timing breakdown should report real layer timings when timer queries are available.
+		const timingText = await page.textContent('#timing-section') ?? '';
+		assert.match(timingText, /Conv L5:\s+[1-9]\d*\.\d ms|GPU \+ Readback:\s+[1-9]\d*\.\d ms/);
+
+		const afterLocator = page.locator('#after-img');
+		await afterLocator.scrollIntoViewIfNeeded();
+		await afterLocator.hover();
+		const mag = await page.evaluate(() => {
+			const m = document.getElementById('magnifier')!;
+			const orig = document.getElementById('mag-original')!;
+			const up = document.getElementById('mag-upscaled')!;
+			return {
+				hidden: m.classList.contains('is-hidden'),
+				origSize: orig.style.backgroundSize,
+				upSize: up.style.backgroundSize,
+			};
+		});
+		assert.equal(mag.hidden, false);
+		assert.equal(mag.origSize, mag.upSize);
+		assert.notEqual(mag.origSize, '');
+
+		// Wheel zoom scales both panes equally.
+		await page.mouse.wheel(0, -100);
+		const zoomed = await page.evaluate(() => ({
+			origSize: document.getElementById('mag-original')!.style.backgroundSize,
+			upSize: document.getElementById('mag-upscaled')!.style.backgroundSize,
+		}));
+		assert.equal(zoomed.origSize, zoomed.upSize);
+		assert.notEqual(zoomed.origSize, mag.origSize);
+
+		// Copy to clipboard writes the upscaled PNG.
+		await page.click('#copy-btn');
+		await waitForStatus(page, /^Copied the result to the clipboard\.$/);
 	});
 });
 
@@ -218,5 +252,67 @@ test('a new image during an upscale replaces that upscale', async () => {
 			return [img.naturalWidth, img.naturalHeight];
 		});
 		assert.deepEqual(size, [180, 140]);
+	});
+});
+
+test('Upscale 4x keeps transparency and updates dimensions', async () => {
+	await withApp(async page => {
+		await page.setInputFiles('#file-input', join(FIXTURES, 'input-alpha.png'));
+		await waitForStatus(page, /^Loaded input-alpha\.png\. Ready to upscale\.$/);
+
+		await page.click('#upscale-4x-btn');
+		await waitForStatus(page, /^Done in /, UPSCALE_TIMEOUT);
+		await page.waitForFunction(() => {
+			const img = document.getElementById('after-img') as HTMLImageElement;
+			return img.complete && img.naturalWidth > 0;
+		});
+
+		assert.equal(await page.textContent('#dim-info'), '90 x 70 -> 360 x 280');
+		const check = await page.evaluate(() => {
+			const img = document.getElementById('after-img') as HTMLImageElement;
+			const c = document.createElement('canvas');
+			c.width = img.naturalWidth;
+			c.height = img.naturalHeight;
+			const ctx = c.getContext('2d')!;
+			ctx.drawImage(img, 0, 0);
+			const d = ctx.getImageData(0, 0, c.width, c.height).data;
+			const at = (x: number, y: number) => d[(y * c.width + x) * 4 + 3];
+			return { w: c.width, h: c.height, cornerA: at(0, 0), centreA: at(c.width >> 1, c.height >> 1) };
+		});
+		assert.deepEqual([check.w, check.h], [360, 280]);
+		assert.equal(check.cornerA, 0, 'the corner stays transparent at 4x');
+		assert.equal(check.centreA, 255, 'the centre stays opaque at 4x');
+	});
+});
+
+test('switching noise level and upscaling an odd-dimension image succeeds', async () => {
+	await withApp(async page => {
+		await page.selectOption('#noise-level', 'none');
+		await waitForStatus(page, /^Model loaded\./);
+
+		// Create a small 17x15 image to exercise odd-dimension Winograd boundaries quickly.
+		await page.evaluate(async () => {
+			const c = document.createElement('canvas');
+			c.width = 17;
+			c.height = 15;
+			const ctx = c.getContext('2d')!;
+			ctx.fillStyle = '#3366cc';
+			ctx.fillRect(0, 0, 17, 15);
+			ctx.fillStyle = '#ffcc00';
+			ctx.fillRect(5, 4, 7, 7);
+			const blob = await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/png'));
+			const transfer = new DataTransfer();
+			transfer.items.add(new File([blob], 'odd.png', { type: 'image/png' }));
+			document.body.dispatchEvent(
+				new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+		});
+		await waitForStatus(page, /^Loaded odd\.png\. Ready to upscale\.$/);
+
+		await upscale(page);
+		const size = await page.evaluate(() => {
+			const img = document.getElementById('after-img') as HTMLImageElement;
+			return [img.naturalWidth, img.naturalHeight];
+		});
+		assert.deepEqual(size, [34, 30]);
 	});
 });

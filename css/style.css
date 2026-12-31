@@ -46,7 +46,7 @@ header h1 {
 
 main {
     width: 100%;
-    max-width: 800px;
+    max-width: 960px;
     padding: 0 1rem 2rem;
 }
 
@@ -103,6 +103,12 @@ main {
     font-size: 0.9rem;
 }
 
+.options-row select:focus-visible,
+button:focus-visible {
+    outline: 2px solid var(--accent-bright);
+    outline-offset: 2px;
+}
+
 #dim-info {
     font-size: 0.85rem;
     color: var(--muted);
@@ -125,7 +131,7 @@ button {
     font-size: 0.95rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s;
+    transition: background 0.15s, border-color 0.15s;
 }
 
 button:hover:not(:disabled) {
@@ -146,6 +152,11 @@ button.secondary:hover:not(:disabled) {
     background: var(--border);
 }
 
+#cancel-btn:hover:not(:disabled) {
+    background: var(--danger);
+    border-color: var(--danger);
+}
+
 #status-text {
     margin-top: 0.75rem;
     font-size: 0.85rem;
@@ -162,6 +173,7 @@ button.secondary:hover:not(:disabled) {
     padding: 0.75rem 1rem;
     margin-top: 0.75rem;
     white-space: pre;
+    overflow-x: auto;
     line-height: 1.5;
 }
 
@@ -211,9 +223,11 @@ button.secondary:hover:not(:disabled) {
     font-size: 0.85rem;
     color: var(--muted);
     margin-bottom: 0.25rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .preview-img-wrap {
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -241,24 +255,38 @@ button.secondary:hover:not(:disabled) {
     width: 400px;
     height: 200px;
     border-radius: 8px;
-    border: 3px solid var(--accent);
+    border: 2px solid var(--accent);
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
     pointer-events: none;
     z-index: 100;
     overflow: hidden;
+    background: repeating-conic-gradient(#1a1a22 0% 25%, #22222c 0% 50%) 0 0 / 16px 16px;
 }
 
 #mag-original,
 #mag-upscaled {
+    position: relative;
     width: 50%;
     height: 100%;
     image-rendering: pixelated;
     background-repeat: no-repeat;
-    background-color: var(--surface);
 }
 
 #mag-original {
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--accent);
+}
+
+.mag-tag {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text);
+    background: rgba(14, 14, 18, 0.75);
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.02em;
 }
 
 footer {

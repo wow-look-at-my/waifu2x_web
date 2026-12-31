@@ -27,8 +27,13 @@ export class EngineClient {
         return this.request({ type: 'loadModel', url }, [], onProgress).then(() => undefined);
     }
 
-    async process(bitmap: ImageBitmap, modelUrl: string, onProgress?: OnProgress): Promise<ProcessResult> {
-        const result = await this.request({ type: 'process', bitmap, modelUrl }, [bitmap], onProgress);
+    async process(
+        bitmap: ImageBitmap,
+        modelUrl: string,
+        scale: 2 | 4 = 2,
+        onProgress?: OnProgress,
+    ): Promise<ProcessResult> {
+        const result = await this.request({ type: 'process', bitmap, modelUrl, scale }, [bitmap], onProgress);
         if (!result) throw new Error('The worker returned no result');
         return result;
     }
@@ -56,6 +61,9 @@ export class EngineClient {
         };
         this.worker.onerror = e => {
             this.failAll(new Error(e.message || 'The worker script failed to load'));
+        };
+        this.worker.onmessageerror = () => {
+            this.failAll(new Error('Failed to decode message from worker'));
         };
     }
 

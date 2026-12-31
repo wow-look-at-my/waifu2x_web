@@ -56,20 +56,20 @@
             </div>
         </div>
 
-        <div id="status-text">Loading...</div>
+        <div id="status-text" role="status" aria-live="polite">Loading...</div>
 
         <div id="timing-section" hidden></div>
 
         <div id="preview-section" hidden>
             <div class="preview-grid">
                 <div class="preview-col">
-                    <div class="preview-label">Original</div>
+                    <div class="preview-label" id="before-label">Original</div>
                     <div class="preview-img-wrap">
                         <img id="before-img" alt="Original">
                     </div>
                 </div>
                 <div class="preview-col">
-                    <div class="preview-label">Upscaled</div>
+                    <div class="preview-label" id="after-label">Upscaled</div>
                     <div class="preview-img-wrap">
                         <img id="after-img" alt="Upscaled">
                     </div>
@@ -78,9 +78,9 @@
         </div>
     </main>
 
-    <div id="magnifier" class="is-hidden">
-        <div id="mag-original"></div>
-        <div id="mag-upscaled"></div>
+    <div id="magnifier" class="is-hidden" aria-hidden="true">
+        <div id="mag-original"><span class="mag-tag">Original</span></div>
+        <div id="mag-upscaled"><span class="mag-tag" id="mag-upscaled-tag">Upscaled</span></div>
     </div>
 
     <footer>
