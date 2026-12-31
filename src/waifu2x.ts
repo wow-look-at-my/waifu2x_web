@@ -505,7 +505,6 @@ export class Waifu2x {
                 const bH = (dims.outH + 1) >> 1;
                 const bW4 = (bW + 3) >> 2;
 
-                // 1. Input transform: src -> vTex (2 draws with MRT8, 4 with MRT4).
                 {
                     const prog = this.winIn;
                     const u = prog.uniforms;
@@ -522,7 +521,7 @@ export class Waifu2x {
                     }
                 }
 
-                // 2 & 3. Chunked GEMM -> L2-resident mTex, then output transform -> dst.
+                // Chunked GEMM -> L2-resident mTex, then output transform -> dst.
                 const gemmProg = this.winGemm;
                 const gu = gemmProg.uniforms;
                 const outProg = this.winOut;
@@ -912,7 +911,6 @@ export class Waifu2x {
         });
     }
 
-    // Layer 0 (3x3, nI=3): width = 27 ((ky*3+kx)*3 + ic), height = padded numOG, RGBA = 4 output channels.
     private buildFirstConvWeightTex({ nI, nO, kH, kW }: LayerShape, weights: Float32Array): WebGLTexture {
         const numOG = Math.ceil(nO / 4);
         const texH = Math.ceil(numOG / 4) * 4;
@@ -939,7 +937,6 @@ export class Waifu2x {
     }
 
     // Winograd F(2x2, 3x3) transformed weights U = G * g * G^T.
-    // 2D texture of shape (numIG * 4, paddedOG * 16), row = uv * paddedOG + og, RGBA = 4 output channels for one ic.
     private buildWinogradWeightTex({ nI, nO, kH, kW }: LayerShape, weights: Float32Array): WebGLTexture {
         const numIG = Math.ceil(nI / 4);
         const numOG = Math.ceil(nO / 4);
@@ -958,7 +955,7 @@ export class Waifu2x {
                 const g10 = weights[wBase + 3], g11 = weights[wBase + 4], g12 = weights[wBase + 5];
                 const g20 = weights[wBase + 6], g21 = weights[wBase + 7], g22 = weights[wBase + 8];
 
-                // T = G * g (4 rows x 3 cols)
+                // T = G * g (a few rows x cols)
                 t[0] = g00; t[1] = g01; t[2] = g02;
                 t[3] = 0.5 * (g00 + g10 + g20);
                 t[4] = 0.5 * (g01 + g11 + g21);
@@ -968,7 +965,7 @@ export class Waifu2x {
                 t[8] = 0.5 * (g02 - g12 + g22);
                 t[9] = g20; t[10] = g21; t[11] = g22;
 
-                // U = T * G^T (4 rows x 4 cols)
+                // U = T * G^T (a few rows x cols)
                 const basePos = og * texW + ic;
                 for (let v = 0; v < 4; v++) {
                     const r0 = t[v * 3], r1 = t[v * 3 + 1], r2 = t[v * 3 + 2];
@@ -985,7 +982,6 @@ export class Waifu2x {
         return this.createTexture2D(this.weightFormat, texW, paddedOG * 16, gl.RGBA, gl.FLOAT, data);
     }
 
-    // General direct conv fallback: width = numIG * kH * kW * 4, height = padded numOG, RGBA = 4 output channels.
     private buildDirectConvWeightTex({ nI, nO, kH, kW }: LayerShape, weights: Float32Array): WebGLTexture {
         const numIG = Math.ceil(nI / 4);
         const numOG = Math.ceil(nO / 4);
@@ -1018,7 +1014,7 @@ export class Waifu2x {
     }
 
     // Deconv weights grouped by output parity phase = (py*2 + px) and spatial tap = (dy*2 + dx)
-    // so the 4 taps of each input group sit contiguously along X.
+    // so the taps of each input group sit contiguously along X.
     private buildDeconvWeightTex({ nI, nO, kH, kW }: LayerShape, weights: Float32Array): WebGLTexture {
         const numIG = Math.ceil(nI / 4);
         const texW = numIG * 4;

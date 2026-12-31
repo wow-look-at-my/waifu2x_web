@@ -142,7 +142,6 @@ test('Ctrl+V pastes a clipboard image, and the upscale matches the reference', a
 		const timingText = await page.textContent('#timing-section') ?? '';
 		assert.match(timingText, /Conv L5:\s+[1-9]\d*\.\d ms|GPU \+ Readback:\s+[1-9]\d*\.\d ms/);
 
-		// Magnifier panes must share identical display scale so original and upscaled align 1:1.
 		const afterLocator = page.locator('#after-img');
 		await afterLocator.scrollIntoViewIfNeeded();
 		await afterLocator.hover();

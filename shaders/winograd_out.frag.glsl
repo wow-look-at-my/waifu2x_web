@@ -1,5 +1,4 @@
-// Winograd F(2x2, 3x3) output transform: Y = A^T * M * A + bias -> LeakyReLU(0.1).
-// Writes 8 output groups (MRT8) or 4 output groups (MRT4) directly into outTex.
+// Writes output groups (MRT8) or output groups (MRT4) directly into outTex.
 precision highp float;
 precision highp int;
 

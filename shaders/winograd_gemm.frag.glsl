@@ -1,6 +1,5 @@
-// Winograd F(2x2, 3x3) batched GEMM with MRT register blocking.
-// MRT8: 4 horizontal blocks x 2 output groups = 8 vec4 outputs per fragment.
-// MRT4: 4 horizontal blocks x 1 output group  = 4 vec4 outputs per fragment.
+// Winograd F(2x2, 3x3) batched GEMM with MRT register blocking. MRT8:
+// horizontal blocks x output groups = 8 vec4 outputs per fragment.
 precision highp float;
 precision highp int;
 

@@ -5,7 +5,7 @@ Client-side waifu2x 2x and 4x image upscaler running fully in the browser using 
 ## Architecture
 
 - **Model**: the waifu2x 2x network: conv layers, then a transposed conv that doubles the size (4x runs two 2x passes consecutively in worker memory)
-- **Inference**: Custom WebGL2 shaders using `TEXTURE_2D_ARRAY`, MRT (up to 8 attachments), and Winograd `F(2x2, 3x3)` for 3x3 hidden conv layers, running in a Web Worker via OffscreenCanvas
+- **Inference**: Custom WebGL2 shaders using `TEXTURE_2D_ARRAY`, MRT (up to multiple attachments), and Winograd `F(2x2, 3x3)` for 3x3 hidden conv layers, running in a Web Worker via OffscreenCanvas
 - **Tiling**: The image is split into equal tiles of at most 192x192 source pixels (128x128 when `MAX_TEXTURE_SIZE < 4096`). Each tile carries a 7px border that the network consumes, so the seams do not show
 - **Models**: Binary `.bin` files in `models/` (converted from nagadomi/waifu2x JSON weights)
 
@@ -53,11 +53,11 @@ just screenshots out/    # paste, upscale, and save a screenshot of each step
 - TypeScript compiled and bundled with esbuild (entry points: app.js + worker.js)
 - All WebGL2 processing runs off the main thread in a Web Worker with OffscreenCanvas
 - CSP meta tag restricts all network to same-origin (GitHub Pages). A test cannot `fetch` a blob URL for the same reason
-- Feature maps stored in two ping-pong `TEXTURE_2D_ARRAY` buffers (RGBA32F with RGBA16F fallback on half-float-only GPUs) and reused via a high-water-mark GPU buffer pool
-- Weights stored as RGBA32F (or RGBA16F fallback) textures; Winograd weights are pre-transformed once on load
+- Feature maps stored in multiple ping-pong `TEXTURE_2D_ARRAY` buffers (RGBA32F with RGBA16F fallback on half-float-only GPUs) and reused via a high-water-mark GPU buffer pool
+- Weights stored as RGBA32F (or RGBA16F fallback) textures. Winograd weights are pre-transformed once on load
 - Valid convolution (no padding) shrinks spatial dims by 2 per layer
 - Tile pixels are mirrored past the image edges
-- `readPixels` writes each tile straight into the result buffer; transparent tiles composite upscaled alpha directly into the output framebuffer's alpha channel via `colorMask` so RGB+A come back in one `readPixels`
+- `readPixels` writes each tile straight into the result buffer. Transparent tiles composite upscaled alpha directly into the output framebuffer's alpha channel via `colorMask` so RGB+A come back in one `readPixels`
 - Non-blocking per-layer GPU timing uses `EXT_disjoint_timer_query_webgl2` with zero `gl.finish()` stalls
 - An upscale is one synchronous loop in the worker, so Cancel ends the worker and starts another
 - The tests run on SwiftShader, which needs seconds for each tile. Keep the fixtures small

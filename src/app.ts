@@ -213,7 +213,7 @@ function offer(transfer: DataTransfer | null, verb: string, emptyMessage: string
     return true;
 }
 
-// The worker runs 4x as two consecutive 2x passes in memory without intermediate PNG encode/decode.
+// The worker runs 4x as consecutive 2x passes in memory without intermediate PNG encode/decode.
 async function upscale(scale: 2 | 4) {
     if (!source || !ready || busy || loadingModel) return;
     const current = source;
@@ -310,8 +310,8 @@ copyBtn.addEventListener('click', async () => {
     }
 });
 
-// Side-by-side magnifier: both panes render at the same physical scale relative to the
-// original image so 1 original pixel aligns 1:1 with the corresponding 2x2 or 4x4 upscaled block.
+// Side-by-side magnifier: both panes render at the same physical scale
+// relative to the original image.
 const MAG_HALF = 200;
 const MAG_W = MAG_HALF * 2;
 const MAG_H = MAG_HALF;
