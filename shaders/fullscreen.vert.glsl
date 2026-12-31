@@ -1,6 +1,6 @@
 #version 300 es
-in vec2 a_position;
 
 void main() {
-    gl_Position = vec4(a_position, 0.0, 1.0);
+    vec2 pos = vec2((gl_VertexID & 1) * 4 - 1, (gl_VertexID & 2) * 2 - 1);
+    gl_Position = vec4(pos, 0.0, 1.0);
 }

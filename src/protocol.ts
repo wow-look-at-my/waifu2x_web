@@ -6,13 +6,15 @@ export interface TimingData {
     uploadMs: number;
     convLayerMs: number[];
     deconvMs: number;
+    gpuMs: number;
     readbackMs: number;
     encodeMs: number;
+    hasGpuTimers: boolean;
 }
 
 export type Request =
     | { type: 'loadModel'; url: string }
-    | { type: 'process'; bitmap: ImageBitmap; modelUrl: string };
+    | { type: 'process'; bitmap: ImageBitmap; modelUrl: string; scale?: 2 | 4 };
 
 export interface ProcessResult {
     blob: Blob;

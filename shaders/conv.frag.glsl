@@ -2,52 +2,73 @@
 precision highp float;
 precision highp int;
 
-uniform sampler2D u_input;
+// General direct valid convolution fallback (sampler2DArray -> 4 output groups via MRT).
+uniform highp sampler2DArray u_input;
 uniform sampler2D u_weights;
 uniform sampler2D u_biases;
 uniform int u_numInputGroups;
-uniform int u_numOutputGroups;
-uniform int u_inputGridCols;
-uniform int u_outputGridCols;
-uniform ivec2 u_inputCellSize;
-uniform ivec2 u_outputCellSize;
+uniform int u_ogBase;
+uniform ivec2 u_kernelSize;
 
-out vec4 fragColor;
+layout(location = 0) out vec4 out0;
+layout(location = 1) out vec4 out1;
+layout(location = 2) out vec4 out2;
+layout(location = 3) out vec4 out3;
 
 void main() {
-    ivec2 texelPos = ivec2(gl_FragCoord.xy);
-    int outCellX = texelPos.x / u_outputCellSize.x;
-    int outCellY = texelPos.y / u_outputCellSize.y;
-    int outputGroup = outCellY * u_outputGridCols + outCellX;
+    ivec2 pos = ivec2(gl_FragCoord.xy);
+    int og0 = u_ogBase;
+    int og1 = og0 + 1;
+    int og2 = og0 + 2;
+    int og3 = og0 + 3;
 
-    if (outputGroup >= u_numOutputGroups) {
-        fragColor = vec4(0.0);
-        return;
-    }
+    vec4 s0 = texelFetch(u_biases, ivec2(og0, 0), 0);
+    vec4 s1 = texelFetch(u_biases, ivec2(og1, 0), 0);
+    vec4 s2 = texelFetch(u_biases, ivec2(og2, 0), 0);
+    vec4 s3 = texelFetch(u_biases, ivec2(og3, 0), 0);
 
-    ivec2 pos = texelPos - ivec2(outCellX * u_outputCellSize.x, outCellY * u_outputCellSize.y);
-
-    vec4 sum = texelFetch(u_biases, ivec2(outputGroup, 0), 0);
-
+    int kStride = u_kernelSize.x * u_kernelSize.y * 4;
     for (int ig = 0; ig < u_numInputGroups; ig++) {
-        int inCellX = ig % u_inputGridCols;
-        int inCellY = ig / u_inputGridCols;
-        ivec2 inCellOrigin = ivec2(inCellX * u_inputCellSize.x, inCellY * u_inputCellSize.y);
+        int wx = ig * kStride;
+        for (int ky = 0; ky < u_kernelSize.y; ky++) {
+            for (int kx = 0; kx < u_kernelSize.x; kx++) {
+                vec4 v = texelFetch(u_input, ivec3(pos.x + kx, pos.y + ky, ig), 0);
 
-        for (int ky = 0; ky < 3; ky++) {
-            for (int kx = 0; kx < 3; kx++) {
-                vec4 inputVal = texelFetch(u_input, inCellOrigin + pos + ivec2(kx, ky), 0);
+                s0 += mat4(
+                    texelFetch(u_weights, ivec2(wx,     og0), 0),
+                    texelFetch(u_weights, ivec2(wx + 1, og0), 0),
+                    texelFetch(u_weights, ivec2(wx + 2, og0), 0),
+                    texelFetch(u_weights, ivec2(wx + 3, og0), 0)
+                ) * v;
 
-                int wx = ig * 12 + kx * 4;
-                int wy = outputGroup * 3 + ky;
+                s1 += mat4(
+                    texelFetch(u_weights, ivec2(wx,     og1), 0),
+                    texelFetch(u_weights, ivec2(wx + 1, og1), 0),
+                    texelFetch(u_weights, ivec2(wx + 2, og1), 0),
+                    texelFetch(u_weights, ivec2(wx + 3, og1), 0)
+                ) * v;
 
-                sum.r += dot(inputVal, texelFetch(u_weights, ivec2(wx,     wy), 0));
-                sum.g += dot(inputVal, texelFetch(u_weights, ivec2(wx + 1, wy), 0));
-                sum.b += dot(inputVal, texelFetch(u_weights, ivec2(wx + 2, wy), 0));
-                sum.a += dot(inputVal, texelFetch(u_weights, ivec2(wx + 3, wy), 0));
+                s2 += mat4(
+                    texelFetch(u_weights, ivec2(wx,     og2), 0),
+                    texelFetch(u_weights, ivec2(wx + 1, og2), 0),
+                    texelFetch(u_weights, ivec2(wx + 2, og2), 0),
+                    texelFetch(u_weights, ivec2(wx + 3, og2), 0)
+                ) * v;
+
+                s3 += mat4(
+                    texelFetch(u_weights, ivec2(wx,     og3), 0),
+                    texelFetch(u_weights, ivec2(wx + 1, og3), 0),
+                    texelFetch(u_weights, ivec2(wx + 2, og3), 0),
+                    texelFetch(u_weights, ivec2(wx + 3, og3), 0)
+                ) * v;
+
+                wx += 4;
             }
         }
     }
 
-    fragColor = mix(sum * 0.1, sum, step(0.0, sum));
+    out0 = max(s0, s0 * 0.1);
+    out1 = max(s1, s1 * 0.1);
+    out2 = max(s2, s2 * 0.1);
+    out3 = max(s3, s3 * 0.1);
 }

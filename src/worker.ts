@@ -17,16 +17,28 @@ async function handle(id: number, msg: Request): Promise<ProcessResult | undefin
         return undefined;
     }
 
-    await waifu2x.loadModel(msg.modelUrl, progress('model'));
-    const { pixels, width, height, timing } = waifu2x.process(msg.bitmap, msg.modelUrl, progress('tiles'));
-    msg.bitmap.close();
+    let pixels: Uint8ClampedArray<ArrayBuffer>;
+    let width: number;
+    let height: number;
+    let timing: ProcessResult['timing'];
+    try {
+        await waifu2x.loadModel(msg.modelUrl, progress('model'));
+        const res = waifu2x.process(msg.bitmap, msg.modelUrl, msg.scale ?? 2, progress('tiles'));
+        ({ pixels, width, height, timing } = res);
+    } finally {
+        msg.bitmap.close();
+    }
 
     const encodeStart = performance.now();
     const canvas = new OffscreenCanvas(width, height);
-    canvas.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error(`Cannot encode ${width} x ${height} PNG: exceeds browser canvas limits`);
+    ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
     const blob = await canvas.convertToBlob({ type: 'image/png' });
     timing.encodeMs = performance.now() - encodeStart;
     timing.totalMs += timing.encodeMs;
+
+    await waifu2x.collectGpuTimings(timing);
     return { blob, width, height, timing };
 }
 

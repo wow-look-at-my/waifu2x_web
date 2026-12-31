@@ -24,11 +24,14 @@ const progressBar = $<HTMLDivElement>('progress-fill');
 const progressSection = $<HTMLDivElement>('progress-section');
 const statusText = $<HTMLDivElement>('status-text');
 const previewSection = $<HTMLDivElement>('preview-section');
+const beforeLabel = $<HTMLDivElement>('before-label');
+const afterLabel = $<HTMLDivElement>('after-label');
 const beforeImg = $<HTMLImageElement>('before-img');
 const afterImg = $<HTMLImageElement>('after-img');
 const magnifier = $<HTMLDivElement>('magnifier');
 const magOriginal = $<HTMLDivElement>('mag-original');
 const magUpscaled = $<HTMLDivElement>('mag-upscaled');
+const magUpscaledTag = $<HTMLSpanElement>('mag-upscaled-tag');
 const modelProgress = $<HTMLDivElement>('model-progress-fill');
 const initSection = $<HTMLDivElement>('init-section');
 const controlsSection = $<HTMLDivElement>('controls-section');
@@ -46,17 +49,21 @@ interface Source {
 }
 
 let source: Source | null = null;
-let result: { blob: Blob; url: string; name: string } | null = null;
+let result: { blob: Blob; url: string; name: string; scale: 2 | 4 } | null = null;
 let ready = false;
+let loadingModel = false;
 let busy = false;
 let jobSeq = 0;
 let decodeSeq = 0;
+let modelSeq = 0;
+let copyResetTimer: number | undefined;
 
 const modelUrl = () => new URL(MODELS[noiseSelect.value], baseUrl).href;
 
 function refresh() {
-    processBtn.disabled = !source || !ready || busy;
-    upscale4xBtn.disabled = !source || !ready || busy;
+    const canProcess = !!source && ready && !busy && !loadingModel;
+    processBtn.disabled = !canProcess;
+    upscale4xBtn.disabled = !canProcess;
     cancelBtn.hidden = !busy;
     noiseSelect.disabled = busy;
     progressSection.hidden = !busy;
@@ -65,7 +72,12 @@ function refresh() {
 function onProgress(stage: ProgressStage, ratio: number) {
     const pct = `${Math.round(ratio * 100)}%`;
     if (stage === 'model') {
-        modelProgress.style.width = pct;
+        if (busy) {
+            progressBar.style.width = pct;
+            statusText.textContent = `Loading model... ${pct}`;
+        } else {
+            modelProgress.style.width = pct;
+        }
     } else {
         progressBar.style.width = pct;
         statusText.textContent = `Upscaling... ${pct}`;
@@ -73,23 +85,34 @@ function onProgress(stage: ProgressStage, ratio: number) {
 }
 
 async function loadModel(): Promise<boolean> {
+    const seq = ++modelSeq;
+    loadingModel = true;
     initSection.hidden = false;
     modelProgress.style.width = '0%';
     statusText.textContent = 'Loading model...';
+    refresh();
     try {
         await engine.loadModel(modelUrl(), onProgress);
+        if (seq !== modelSeq) return false;
+        ready = true;
         return true;
     } catch (e) {
-        if (!(e instanceof CancelledError)) statusText.textContent = `Error: ${(e as Error).message}`;
+        if (seq === modelSeq && !(e instanceof CancelledError)) {
+            ready = false;
+            statusText.textContent = `Error: ${(e as Error).message}`;
+        }
         return false;
     } finally {
-        initSection.hidden = true;
+        if (seq === modelSeq) {
+            loadingModel = false;
+            initSection.hidden = true;
+            refresh();
+        }
     }
 }
 
 async function boot() {
-    ready = await loadModel();
-    if (!ready) return;
+    if (!await loadModel()) return;
     controlsSection.hidden = false;
     statusText.textContent = source
         ? `Loaded ${source.name}. Ready to upscale.`
@@ -100,20 +123,38 @@ async function boot() {
 function clearResult() {
     if (result) URL.revokeObjectURL(result.url);
     result = null;
+    afterImg.removeAttribute('src');
+    magUpscaled.style.backgroundImage = 'none';
     previewSection.hidden = true;
     magnifier.classList.add('is-hidden');
     downloadBtn.hidden = true;
     copyBtn.hidden = true;
     timingSection.hidden = true;
+    if (source) {
+        const w = source.img.naturalWidth;
+        const h = source.img.naturalHeight;
+        dimInfo.textContent = `${w} x ${h} -> ${w * 2} x ${h * 2}`;
+    }
 }
 
-function showResult(res: ProcessResult, sourceName: string) {
+function showResult(res: ProcessResult, sourceName: string, scale: 2 | 4) {
+    const suffix = scale === 4 ? '_waifu2x_4x.png' : '_waifu2x.png';
     result = {
         blob: res.blob,
         url: URL.createObjectURL(res.blob),
-        name: `${sourceName.replace(/\.[^.]+$/, '')}_waifu2x.png`,
+        name: `${sourceName.replace(/\.[^.]+$/, '')}${suffix}`,
+        scale,
     };
     afterImg.src = result.url;
+    magUpscaled.style.backgroundImage = `url("${result.url}")`;
+    magUpscaledTag.textContent = `Upscaled ${scale}x`;
+    if (source) {
+        const w = source.img.naturalWidth;
+        const h = source.img.naturalHeight;
+        dimInfo.textContent = `${w} x ${h} -> ${res.width} x ${res.height}`;
+        beforeLabel.textContent = `Original (${w} × ${h})`;
+    }
+    afterLabel.textContent = `Upscaled ${scale}x (${res.width} × ${res.height})`;
     previewSection.hidden = false;
     downloadBtn.hidden = false;
     copyBtn.hidden = !canCopy;
@@ -145,8 +186,10 @@ function setSource(file: File, verb: string) {
         source = { img, url, name };
         clearResult();
         beforeImg.src = url;
+        magOriginal.style.backgroundImage = `url("${url}")`;
         const w = img.naturalWidth;
         const h = img.naturalHeight;
+        beforeLabel.textContent = `Original (${w} × ${h})`;
         dimInfo.textContent = `${w} x ${h} -> ${w * 2} x ${h * 2}`;
         statusText.textContent = ready ? `${verb} ${name}. Ready to upscale.` : `${verb} ${name}.`;
         refresh();
@@ -170,12 +213,11 @@ function offer(transfer: DataTransfer | null, verb: string, emptyMessage: string
     return true;
 }
 
-// The model is a 2x network, so 4x runs it twice: 2x, then 2x again on the result.
+// The worker runs 4x as two consecutive 2x passes in memory without intermediate PNG encode/decode.
 async function upscale(scale: 2 | 4) {
-    if (!source || !ready || busy) return;
+    if (!source || !ready || busy || loadingModel) return;
     const current = source;
     const job = ++jobSeq;
-    const passes = scale === 4 ? 2 : 1;
 
     busy = true;
     clearResult();
@@ -184,41 +226,14 @@ async function upscale(scale: 2 | 4) {
     refresh();
 
     try {
-        let bitmap = await createImageBitmap(current.img);
+        const bitmap = await createImageBitmap(current.img);
         if (job !== jobSeq) {
             bitmap.close();
             throw new CancelledError();
         }
-        const total: TimingData = {
-            totalMs: 0,
-            prepareMs: 0,
-            tileCount: 0,
-            tileExtractMs: 0,
-            uploadMs: 0,
-            convLayerMs: [],
-            deconvMs: 0,
-            readbackMs: 0,
-            encodeMs: 0,
-        };
-        let done: ProcessResult | undefined;
-        for (let pass = 0; pass < passes; pass++) {
-            const from = pass / passes;
-            const share = 1 / passes;
-            done = await engine.process(bitmap, modelUrl(), (stage, ratio) =>
-                onProgress(stage, from + ratio * share));
-            accumulate(total, done.timing);
-            if (job !== jobSeq) throw new CancelledError();
-            if (pass < passes - 1) {
-                // The worker hands back a PNG, which decodes into the next pass's input.
-                bitmap = await createImageBitmap(done.blob);
-                if (job !== jobSeq) {
-                    bitmap.close();
-                    throw new CancelledError();
-                }
-            }
-        }
-        if (!done) throw new Error('The worker returned no result');
-        showResult({ ...done, timing: total }, current.name);
+        const done = await engine.process(bitmap, modelUrl(), scale, onProgress);
+        if (job !== jobSeq) throw new CancelledError();
+        showResult(done, current.name, scale);
     } catch (e) {
         // The code that cancelled the job has already set the status.
         if (!(e instanceof CancelledError)) statusText.textContent = `Error: ${(e as Error).message}`;
@@ -228,21 +243,6 @@ async function upscale(scale: 2 | 4) {
     if (job !== jobSeq) return;
     busy = false;
     refresh();
-}
-
-// Sums one pass's timing into the total of every pass.
-function accumulate(total: TimingData, t: TimingData) {
-    total.totalMs += t.totalMs;
-    total.prepareMs += t.prepareMs;
-    total.tileCount += t.tileCount;
-    total.tileExtractMs += t.tileExtractMs;
-    total.uploadMs += t.uploadMs;
-    for (let i = 0; i < t.convLayerMs.length; i++) {
-        total.convLayerMs[i] = (total.convLayerMs[i] ?? 0) + t.convLayerMs[i];
-    }
-    total.deconvMs += t.deconvMs;
-    total.readbackMs += t.readbackMs;
-    total.encodeMs += t.encodeMs;
 }
 
 document.addEventListener('paste', e => {
@@ -276,7 +276,11 @@ window.addEventListener('drop', e => {
 });
 
 noiseSelect.addEventListener('change', async () => {
-    if (await loadModel()) statusText.textContent = 'Model loaded.';
+    if (await loadModel()) {
+        statusText.textContent = source
+            ? `Model loaded. Ready to upscale ${source.name}.`
+            : 'Model loaded.';
+    }
 });
 processBtn.addEventListener('click', () => upscale(2));
 upscale4xBtn.addEventListener('click', () => upscale(4));
@@ -298,61 +302,86 @@ copyBtn.addEventListener('click', async () => {
     try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': result.blob })]);
         statusText.textContent = 'Copied the result to the clipboard.';
+        copyBtn.textContent = 'Copied!';
+        clearTimeout(copyResetTimer);
+        copyResetTimer = window.setTimeout(() => { copyBtn.textContent = 'Copy to clipboard'; }, 1500);
     } catch (e) {
         statusText.textContent = `Copy failed: ${(e as Error).message}`;
     }
 });
 
+// Side-by-side magnifier: both panes render at the same physical scale relative to the
+// original image so 1 original pixel aligns 1:1 with the corresponding 2x2 or 4x4 upscaled block.
 const MAG_HALF = 200;
 const MAG_W = MAG_HALF * 2;
 const MAG_H = MAG_HALF;
-const MAG_ZOOM = 5;
+const MAG_ZOOMS = [4, 8, 12, 16];
+let magZoomIdx = 1; // 8x relative to original (4x on 2x result, 2x on 4x result)
+let lastMagEvent: MouseEvent | null = null;
 
-function setMagPane(pane: HTMLDivElement, img: HTMLImageElement, rx: number, ry: number) {
-    if (!img.src) {
-        pane.style.backgroundImage = 'none';
-        return;
-    }
-    const bgW = img.naturalWidth * MAG_ZOOM;
-    const bgH = img.naturalHeight * MAG_ZOOM;
+function setMagPane(pane: HTMLDivElement, bgW: number, bgH: number, rx: number, ry: number) {
     const bgX = -(rx * bgW - MAG_HALF / 2);
     const bgY = -(ry * bgH - MAG_H / 2);
-    pane.style.backgroundImage = `url("${img.src}")`;
     pane.style.backgroundSize = `${bgW}px ${bgH}px`;
     pane.style.backgroundPosition = `${bgX}px ${bgY}px`;
 }
 
-function onMagMove(e: MouseEvent) {
-    const img = e.currentTarget as HTMLImageElement;
+function updateMagnifier(img: HTMLImageElement, clientX: number, clientY: number) {
+    if (!source || !result) return;
     const rect = img.getBoundingClientRect();
-    const rx = (e.clientX - rect.left) / rect.width;
-    const ry = (e.clientY - rect.top) / rect.height;
+    if (rect.width <= 0 || rect.height <= 0) return;
 
-    setMagPane(magOriginal, beforeImg, rx, ry);
-    setMagPane(magUpscaled, afterImg, rx, ry);
+    const rx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ry = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const zoom = MAG_ZOOMS[magZoomIdx];
+    const bgW = source.img.naturalWidth * zoom;
+    const bgH = source.img.naturalHeight * zoom;
 
-    let left = e.clientX + 20;
-    let top = e.clientY - MAG_H / 2;
-    if (left + MAG_W > window.innerWidth) left = e.clientX - MAG_W - 20;
-    top = Math.max(4, Math.min(top, window.innerHeight - MAG_H - 4));
+    setMagPane(magOriginal, bgW, bgH, rx, ry);
+    setMagPane(magUpscaled, bgW, bgH, rx, ry);
+
+    let left = clientX + 20;
+    if (left + MAG_W > window.innerWidth - 4) left = clientX - MAG_W - 20;
+    left = Math.max(4, left);
+    const top = Math.max(4, Math.min(clientY - MAG_H / 2, window.innerHeight - MAG_H - 4));
 
     magnifier.style.left = `${left}px`;
     magnifier.style.top = `${top}px`;
     magnifier.classList.remove('is-hidden');
 }
 
+function onMagMove(e: MouseEvent) {
+    lastMagEvent = e;
+    updateMagnifier(e.currentTarget as HTMLImageElement, e.clientX, e.clientY);
+}
+
+function onMagWheel(e: WheelEvent) {
+    if (!source || !result) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 1 : -1;
+    magZoomIdx = Math.max(0, Math.min(MAG_ZOOMS.length - 1, magZoomIdx + delta));
+    updateMagnifier(e.currentTarget as HTMLImageElement, e.clientX, e.clientY);
+}
+
 function onMagLeave() {
+    lastMagEvent = null;
     magnifier.classList.add('is-hidden');
 }
 
 beforeImg.addEventListener('mousemove', onMagMove);
+beforeImg.addEventListener('wheel', onMagWheel, { passive: false });
 beforeImg.addEventListener('mouseleave', onMagLeave);
 afterImg.addEventListener('mousemove', onMagMove);
+afterImg.addEventListener('wheel', onMagWheel, { passive: false });
 afterImg.addEventListener('mouseleave', onMagLeave);
+window.addEventListener('scroll', () => {
+    if (lastMagEvent) onMagLeave();
+}, { passive: true });
+window.addEventListener('blur', onMagLeave);
 
 function formatTiming(t: TimingData): string {
     const total = t.totalMs;
-    const pct = (ms: number) => (ms / total * 100).toFixed(0).padStart(3) + '%';
+    const pct = (ms: number) => (total > 0 ? (ms / total * 100).toFixed(0) : '0').padStart(3) + '%';
     const fmt = (label: string, ms: number) => {
         const val = ms.toFixed(1) + ' ms';
         return label.padEnd(16) + val.padStart(10) + '  ' + pct(ms);
@@ -363,11 +392,15 @@ function formatTiming(t: TimingData): string {
         fmt('Tile extract:', t.tileExtractMs),
         fmt('Upload:', t.uploadMs),
     ];
-    for (let i = 0; i < t.convLayerMs.length; i++) {
-        lines.push(fmt(`Conv L${i}:`, t.convLayerMs[i]));
+    if (t.hasGpuTimers) {
+        for (let i = 0; i < t.convLayerMs.length; i++) {
+            lines.push(fmt(`Conv L${i}:`, t.convLayerMs[i]));
+        }
+        lines.push(fmt('Deconv:', t.deconvMs));
+        lines.push(fmt('Readback:', t.readbackMs));
+    } else {
+        lines.push(fmt('GPU + Readback:', t.gpuMs));
     }
-    lines.push(fmt('Deconv:', t.deconvMs));
-    lines.push(fmt('Readback:', t.readbackMs));
     lines.push(fmt('Encode PNG:', t.encodeMs));
     lines.push(fmt('Total:', t.totalMs));
     return lines.join('\n');
